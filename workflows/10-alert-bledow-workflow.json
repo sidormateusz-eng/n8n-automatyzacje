@@ -1,0 +1,163 @@
+{
+  "name": "Alert o błędach workflow na Telegram",
+  "active": false,
+  "nodes": [
+    {
+      "id": "e1",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e2",
+      "name": "Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "chatId": "<TELEGRAM_CHAT_ID>",
+        "text": "=⚠️ Błąd w n8n\nWorkflow: {{ $json.workflow.name }}\nWęzeł: {{ $json.execution.lastNodeExecuted }}\nBłąd: {{ ($json.execution.error.message || '').slice(0,300) }}\n{{ $json.execution.url }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "message_thread_id": 0
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "<USTAW_SWOJE_POLACZENIE>"
+        }
+      }
+    },
+    {
+      "id": "e3",
+      "name": "Rolka do podsumowania",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const s = $getWorkflowStaticData('global');\nconst out = [];\nfor (const it of $input.all()) {\n  const j = it.json;\n  if ((j.workflow?.name || '').startsWith('Rolka')) {\n    s.rolka = s.rolka || [];\n    s.rolka.push({ t: new Date().toISOString(), w: j.workflow.name, m: (j.execution?.error?.message || '').slice(0, 120) });\n  } else out.push(it);\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "e4",
+      "name": "Codziennie 20:00",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "triggerAtHour": 20
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e5",
+      "name": "Podsumowanie Rolki",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const s = $getWorkflowStaticData('global');\nconst l = s.rolka || [];\ns.rolka = [];\nif (!l.length) return [];\nconst c = {};\nfor (const x of l) { const k = x.m.replace(/sceny \\d+ /, ''); c[k] = (c[k] || 0) + 1; }\nconst top = Object.entries(c).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, v]) => `${v}× ${k}`).join('\n');\nreturn [{ json: { text: `📋 Rolka – błędy z ostatniej doby: ${l.length}\n\n${top}` } }];"
+      }
+    },
+    {
+      "id": "e6",
+      "name": "Telegram podsumowanie",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        520,
+        220
+      ],
+      "parameters": {
+        "chatId": "<TELEGRAM_CHAT_ID>",
+        "text": "={{ $json.text }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "message_thread_id": 0
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "<USTAW_SWOJE_POLACZENIE>"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Rolka do podsumowania",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rolka do podsumowania": {
+      "main": [
+        [
+          {
+            "node": "Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Codziennie 20:00": {
+      "main": [
+        [
+          {
+            "node": "Podsumowanie Rolki",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Podsumowanie Rolki": {
+      "main": [
+        [
+          {
+            "node": "Telegram podsumowanie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

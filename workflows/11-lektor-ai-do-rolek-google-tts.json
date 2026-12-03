@@ -1,0 +1,275 @@
+{
+  "name": "Lektor AI do rolek (Google Cloud TTS → MP3)",
+  "active": false,
+  "nodes": [
+    {
+      "id": "a1",
+      "name": "Wywołanie z innego workflow",
+      "type": "n8n-nodes-base.executeWorkflowTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "inputSource": "passthrough"
+      }
+    },
+    {
+      "id": "a2",
+      "name": "Webhook (test)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "rolka-lektor",
+        "responseMode": "lastNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "a3",
+      "name": "Zdania",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Wejście: {folder: 'r02', zdania: ['Zdanie 1.', 'Zdanie 2.'], glos?, tempo?}\n// Głos domyślny: pl-PL-Chirp3-HD-Puck. Pisz „ikze” małymi – bez zamiany na I-K-Z-E (29.11: Chirp3 czytał „i-ka-zet-e”).\nconst w = $input.first().json.body || $input.first().json;\nconst folder = String(w.folder || '').trim();\nif (!folder || folder.includes('/') || folder.includes('..')) throw new Error('Podaj folder, np. r02');\nconst wymowa = t => t.replace(/(?<![\\p{L}-])IKZE(?![\\p{L}-])/gu, 'ikze');\nconst zdania = (w.zdania || []).map(z => wymowa(String(z).trim())).filter(Boolean);\nif (!zdania.length) throw new Error('Brak zdań');\nreturn zdania.map((tekst, i) => ({ json: { folder, nr: String(i + 1).padStart(2, '0'), tekst, body: { input: { text: tekst }, voice: { languageCode: 'pl-PL', name: w.glos || 'pl-PL-Chirp3-HD-Puck' }, audioConfig: { audioEncoding: 'LINEAR16', sampleRateHertz: 24000, speakingRate: w.tempo || 1.0 } } } }));"
+      }
+    },
+    {
+      "id": "a9",
+      "name": "Przygotuj folder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        360,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://montaz:8000/przygotuj",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ folder: $json.folder }) }}",
+        "options": {
+          "batching": {
+            "batch": {
+              "batchSize": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "a4",
+      "name": "Google TTS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        100
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 5000,
+      "parameters": {
+        "method": "POST",
+        "url": "https://texttospeech.googleapis.com/v1/text:synthesize",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($('Zdania').item.json.body) }}",
+        "options": {
+          "timeout": 120000,
+          "batching": {
+            "batch": {
+              "batchSize": 1,
+              "batchInterval": 1500
+            }
+          }
+        }
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "",
+          "name": "<USTAW_SWOJE_POLACZENIE>"
+        }
+      }
+    },
+    {
+      "id": "a5",
+      "name": "Do PCM",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Cloud TTS zwraca WAV LINEAR16 24 kHz – odcinam nagłówek, zostaje surowy PCM.\nconst z = $('Zdania').all();\nconst out = [];\nfor (const [i, it] of $input.all().entries()) {\n  if (!it.json.audioContent) throw new Error('TTS bez dźwięku dla zdania ' + z[i].json.nr + ': ' + JSON.stringify(it.json).slice(0, 300));\n  const wav = Buffer.from(it.json.audioContent, 'base64');\n  const idx = wav.indexOf('data');\n  const pcm = idx >= 0 ? wav.subarray(idx + 8) : wav.subarray(44);\n  const plik = z[i].json.nr + '.pcm';\n  out.push({ json: { folder: z[i].json.folder, plik }, binary: { data: await this.helpers.prepareBinaryData(pcm, plik) } });\n}\nreturn out;"
+      }
+    },
+    {
+      "id": "a6",
+      "name": "Zapisz PCM",
+      "type": "n8n-nodes-base.readWriteFile",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        100
+      ],
+      "parameters": {
+        "operation": "write",
+        "fileName": "={{ '/home/node/.n8n-files/rolki/' + $json.folder + '/glos/' + $json.plik }}",
+        "options": {}
+      }
+    },
+    {
+      "id": "a7",
+      "name": "Jeden",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { folder: $('Zdania').first().json.folder } }];"
+      }
+    },
+    {
+      "id": "a8",
+      "name": "Sklej lektor.mp3",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        100
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "http://montaz:8000/lektor",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ folder: $json.folder, pauza: 0.25 }) }}",
+        "options": {
+          "timeout": 300000
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Wywołanie z innego workflow": {
+      "main": [
+        [
+          {
+            "node": "Zdania",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook (test)": {
+      "main": [
+        [
+          {
+            "node": "Zdania",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zdania": {
+      "main": [
+        [
+          {
+            "node": "Przygotuj folder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Przygotuj folder": {
+      "main": [
+        [
+          {
+            "node": "Google TTS",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google TTS": {
+      "main": [
+        [
+          {
+            "node": "Do PCM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Do PCM": {
+      "main": [
+        [
+          {
+            "node": "Zapisz PCM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zapisz PCM": {
+      "main": [
+        [
+          {
+            "node": "Jeden",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Jeden": {
+      "main": [
+        [
+          {
+            "node": "Sklej lektor.mp3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timeSavedMode": "fixed",
+    "callerPolicy": "workflowsFromSameOwner",
+    "availableInMCP": true,
+    "errorWorkflow": "BladAlert0000001"
+  },
+  "versionMetadata": {
+    "name": "Bez zamiany ikze na I-K-Z-E (Chirp3 literował)",
+    "description": "Updated nodes: Zdania"
+  }
+}

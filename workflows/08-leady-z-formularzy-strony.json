@@ -1,0 +1,140 @@
+{
+  "name": "Leady z formularzy na stronach → Telegram",
+  "active": false,
+  "nodes": [
+    {
+      "id": "cd512184-89b5-4b27-8510-3ac5699ca5d4",
+      "name": "Poczta o2 – Formspree",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "postProcessAction": "nothing",
+        "format": "simple",
+        "options": {
+          "customEmailConfig": "[\"ALL\", [\"FROM\", \"formspree\"], [\"SINCE\", \"18-Nov-2026\"]]",
+          "trackLastMessageId": true
+        }
+      },
+      "credentials": {
+        "imap": {
+          "id": "",
+          "name": "<USTAW_SWOJE_POLACZENIE>"
+        }
+      }
+    },
+    {
+      "id": "a1ec0b9e-7b2f-4e7c-970b-792610bbf663",
+      "name": "Rozbierz zgłoszenie",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Wyciąga pola z maila Formspree (ulgaikze.pl / analizadochodu.pl) do formatu tabeli leady_ikze.\nconst stan = $getWorkflowStaticData('global');\nconst widziane = new Set(stan.widziane || []);\nconst out = [];\nfor (const it of $input.all()) {\n  const m = it.json;\n  const id = m.messageId || m['message-id'] || (m.subject + '|' + m.date);\n  if (widziane.has(id)) continue;\n  widziane.add(id);\n  let t = m.textPlain || (m.textHtml || '').replace(/<br\\s*\\/?>|<\\/(p|tr|div|h\\d)>/gi, '\\n').replace(/<\\/t[dh]>/gi, ': ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ');\n  t = t.replace(/[ \\t]+/g, ' ').replace(/\\n\\s*\\n+/g, '\\n').trim();\n  const pole = (...klucze) => {\n    for (const k of klucze) {\n      const r = new RegExp('(?:^|\\\\n)\\\\s*' + k + '\\\\s*:?\\\\s*(?:\\\\n\\\\s*)?([^\\\\n]+)', 'i').exec(t);\n      if (r && r[1].trim()) return r[1].trim();\n    }\n    return '';\n  };\n  let tel = pole('telefon', 'phone', 'tel');\n  if (!tel) { const r = /(?:\\+?48[ -]?)?\\d{3}[ -]?\\d{3}[ -]?\\d{3}/.exec(t); tel = r ? r[0] : ''; }\n  const kier = pole('kierunkowy');\n  if (kier && tel && !tel.startsWith('+')) tel = kier.replace(/[^+\\d]/g, '') + tel;\n  const strona = /ulgaikze/i.test(t + m.subject) ? 'ulgaikze.pl' : (/analizadochodu|kalkulator|ebook/i.test(t + m.subject) ? 'analizadochodu.pl' : 'strona');\n  const utm = [pole('utm_source'), pole('utm_campaign')].filter(Boolean).join(' / ');\n  out.push({ json: {\n    lead_id: 'www-' + String(id).replace(/[<>]/g, '').slice(0, 120),\n    kiedy: new Date(m.date || Date.now()).toISOString(),\n    imie: pole('imie', 'imię', 'name', 'email') || '(bez imienia)',\n    telefon: tel,\n    rozliczenie: pole('typ', 'rozliczenie'),\n    ma_ikze: null,\n    kiedy_dzwonic: pole('pora', 'kiedy'),\n    reklama: strona + (utm ? ' · ' + utm : '') + ' · ' + (m.subject || ''),\n    status: 'nowy',\n    notatka: t.slice(0, 900)\n  } });\n}\nstan.widziane = [...widziane].slice(-2000);\nreturn out;"
+      }
+    },
+    {
+      "id": "23c5f33b-3f29-4d27-a075-c3ba5e460b4c",
+      "name": "Zapisz lead",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "resource": "row",
+        "operation": "insert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<ID_TABELI>",
+          "cachedResultName": "leady_ikze"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {},
+          "matchingColumns": [],
+          "schema": []
+        }
+      }
+    },
+    {
+      "id": "6feadf69-0850-40ef-b0b5-f9f2564d2b00",
+      "name": "Telegram",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "<TELEGRAM_CHAT_ID>",
+        "text": "=🌐 NOWY LEAD ZE STRONY\n👤 {{ $('Rozbierz zgłoszenie').item.json.imie }}\n📞 {{ $('Rozbierz zgłoszenie').item.json.telefon }}\n💼 {{ $('Rozbierz zgłoszenie').item.json.rozliczenie }}\n🕐 Dzwonić: {{ $('Rozbierz zgłoszenie').item.json.kiedy_dzwonic }}\n📣 {{ $('Rozbierz zgłoszenie').item.json.reklama }}\n\n{{ $('Rozbierz zgłoszenie').item.json.notatka.slice(0, 600) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "message_thread_id": 0
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "",
+          "name": "<USTAW_SWOJE_POLACZENIE>"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Poczta o2 – Formspree": {
+      "main": [
+        [
+          {
+            "node": "Rozbierz zgłoszenie",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rozbierz zgłoszenie": {
+      "main": [
+        [
+          {
+            "node": "Zapisz lead",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Zapisz lead": {
+      "main": [
+        [
+          {
+            "node": "Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "availableInMCP": true,
+    "errorWorkflow": "BladAlert0000001"
+  },
+  "versionMetadata": {
+    "name": "Tylko nowe maile od 18.11 + poprawne nowe linie",
+    "description": "Updated nodes: Poczta o2 – Formspree, Telegram"
+  }
+}
